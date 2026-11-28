@@ -71,7 +71,6 @@ def get_appdata_path():
         base_dir = os.getenv("XDG_CONFIG_HOME")
         if base_dir:
             return Path(base_dir) / ".mazultlauncher"
-        return Path.home() / ".config" / ".mazultlauncher"
     elif sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / ".mazultlauncher"
 
