@@ -8,21 +8,72 @@ import uuid
 import minecraft_launcher_lib
 from packaging.version import Version, InvalidVersion
 
-from MZLauncher_app.settings.settings import get_minecraft_directory
+import MZLauncher_app.settings.settings as _settings_mod
+from MZLauncher_app.settings.settings import get_minecraft_directory, load_settings, save_settings
 
+BMCLAPI_MAP = {
+    "launchermeta.mojang.com": "bmclapi2.bangbang93.com",
+    "piston-meta.mojang.com": "bmclapi2.bangbang93.com",
+    "piston-data.mojang.com": "bmclapi2.bangbang93.com",
+    "resources.download.minecraft.net": "bmclapi2.bangbang93.com/assets",
+    "libraries.minecraft.net": "bmclapi2.bangbang93.com/maven",
+    "meta.fabricmc.net": "bmclapi2.bangbang93.com/fabric-meta",
+    "maven.minecraftforge.net": "bmclapi2.bangbang93.com/maven",
+    "files.minecraftforge.net/maven": "bmclapi2.bangbang93.com/maven",
+}
+
+_bmclapi_patched = False
+_active_download_source = "default"
+
+def set_download_source(source: str = "default"):
+    global _active_download_source, _bmclapi_patched
+    _active_download_source = source or "default"
+    if not _bmclapi_patched:
+        import requests
+        import urllib.request
+        original_session_request = requests.Session.request
+        original_urlopen = urllib.request.urlopen
+
+        def patched_request(self, method, url, *args, **kwargs):
+            if _active_download_source == "bmclapi" and isinstance(url, str):
+                for domain, replacement in BMCLAPI_MAP.items():
+                    for proto in ("https://", "http://"):
+                        target = proto + domain
+                        if url.startswith(target):
+                            url = "https://" + replacement + url[len(target):]
+                            break
+            if isinstance(url, str) and str(method).upper() in ("GET", "HEAD"):
+                resource_name = url.split("?")[0].rstrip("/").split("/")[-1] or url
+                print(f"[Download] Fetching resource '{resource_name}' from: {url}")
+            return original_session_request(self, method, url, *args, **kwargs)
+
+        def patched_urlopen(url, *args, **kwargs):
+            req_url = url.full_url if hasattr(url, "full_url") else str(url)
+            resource_name = req_url.split("?")[0].rstrip("/").split("/")[-1] or req_url
+            print(f"[Download] Fetching resource '{resource_name}' from: {req_url}")
+            return original_urlopen(url, *args, **kwargs)
+
+        requests.Session.request = patched_request
+        urllib.request.urlopen = patched_urlopen
+        _bmclapi_patched = True
+
+try:
+    set_download_source(load_settings().get("download_source", "default"))
+except Exception:
+    pass
 
 def get_appdata_path():
     if sys.platform == "win32":
         base_dir = os.getenv("APPDATA")
         if base_dir:
-            return Path(base_dir) / "MaZultLauncher"
+            return Path(base_dir) / ".mazultlauncher"
     elif sys.platform.startswith("linux"):
         base_dir = os.getenv("XDG_CONFIG_HOME")
         if base_dir:
-            return Path(base_dir) / "MaZultLauncher"
-        return Path.home() / ".config" / "MaZultLauncher"
+            return Path(base_dir) / ".mazultlauncher"
+        return Path.home() / ".config" / ".mazultlauncher"
     elif sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "MaZultLauncher"
+        return Path.home() / "Library" / "Application Support" / ".mazultlauncher"
 
     return Path.home() / ".mazultlauncher"
 
@@ -177,3 +228,64 @@ def get_available_versions(filters, offline=False):
             filtered_versions.append((label, v['id']))
 
     return filtered_versions, latest_release_id
+
+
+def find_java_executable(java_path):
+    if not java_path:
+        return None
+
+    sep = '\\\\' if sys.platform.startswith('win32') else '/'
+
+    if os.path.isfile(java_path):
+        if sys.platform.startswith("win32") and str(java_path).lower().endswith((".exe", ".bat", ".cmd")):
+            return Path(java_path).as_posix().replace('/', sep)
+        elif not sys.platform.startswith("win32") and os.access(java_path, os.X_OK):
+            return Path(java_path).as_posix().replace('/', sep)
+
+    win_candidates = [
+        os.path.join(java_path, "bin", "javaw.exe"),
+        os.path.join(java_path, "bin", "java.exe"),
+        os.path.join(java_path, "javaw.exe"),
+        os.path.join(java_path, "java.exe"),
+    ]
+
+    unix_candidates = [
+        os.path.join(java_path, "bin", "java"),
+        os.path.join(java_path, "java"),
+    ]
+    candidates = win_candidates if sys.platform.startswith("win32") else unix_candidates
+
+    for path in candidates:
+        if os.path.exists(path) and (os.access(path, os.X_OK) or sys.platform.startswith("win32")):
+            return Path(path).as_posix().replace('/', sep)
+    return None
+
+
+def find_minecraft_java_runtime(mc_dir) -> str | None:
+    runtime_dir = Path(mc_dir) / "runtime"
+    if not runtime_dir.is_dir():
+        return None
+
+    candidates = []
+    for runtime_version_dir in runtime_dir.iterdir():
+        if not runtime_version_dir.is_dir():
+            continue
+
+        for platform_dir in runtime_version_dir.iterdir():
+            if not platform_dir.is_dir():
+                continue
+
+            java_exe_name = "javaw.exe" if sys.platform.startswith("win32") else "java"
+            java_bin = platform_dir / "bin" / java_exe_name
+            if not java_bin.exists() and sys.platform.startswith("win32"):
+                java_bin = platform_dir / "bin" / "java.exe"
+
+            if java_bin.exists() and (os.access(java_bin, os.X_OK) or sys.platform.startswith("win32")):
+                candidates.append(java_bin)
+
+    if not candidates:
+        return None
+
+    sep = '\\\\' if sys.platform.startswith('win32') else '/'
+    candidates.sort(key=lambda p: p.parent.parent.parent.name, reverse=True)
+    return candidates[0].as_posix().replace('/', sep)

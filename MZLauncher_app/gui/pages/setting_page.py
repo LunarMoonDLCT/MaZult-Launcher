@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 import psutil
 import webbrowser
 import shlex
@@ -17,7 +18,7 @@ from PySide6.QtWidgets import QFileDialog, QApplication
 
 from MZLauncher_app.settings.settings import get_minecraft_directory, load_settings, save_settings
 from MZLauncher_app.core.utils import (list_available_languages, load_language, resource_path, get_appdata_path,
-                                       Launcher_profiles_json)
+                                       Launcher_profiles_json, set_download_source)
 
 def format_jvm_args(args: list[str]) -> str:
     result = []
@@ -463,6 +464,16 @@ class SettingsPage(QWidget):
             layout.addWidget(line)
             layout.addSpacing(8)
         add_separator()
+
+        download_source_layout = QHBoxLayout()
+        download_source_label = QLabel(self.tr.get("download_source", "Download API / Source:"))
+        self.download_source_combo = QComboBox()
+        self.download_source_combo.addItem(self.tr.get("download_source_default", "Default (Mojang)"), "default")
+        self.download_source_combo.addItem(self.tr.get("download_source_bmclapi", "BMCLAPI (Mirror)"), "bmclapi")
+        download_source_layout.addWidget(download_source_label)
+        download_source_layout.addWidget(self.download_source_combo)
+        layout.addLayout(download_source_layout)
+        add_separator()
         self.discord_rpc_checkbox = QCheckBox(self.tr.get("discord_rpc", "Show status launcher in Discord"), card)
         self.discord_rpc_checkbox.setObjectName("transparentCheckbox")
         self.discord_rpc_checkbox.setProperty("class", "settingCheckBox")
@@ -564,6 +575,7 @@ class SettingsPage(QWidget):
         }
         
         language = self.lang_codes[self.lang_combo.currentIndex()]
+        download_source = self.download_source_combo.currentData() or "default"
 
         save_settings(
             ram_mb=self.ram_slider.value(), 
@@ -576,8 +588,11 @@ class SettingsPage(QWidget):
             language=language,
             java_mode="custom" if self.java_custom_radio.isChecked() else "default",
             java_path=self.java_path_input.text().strip(),
-            skip_version_check=self.skip_check_checkbox.isChecked()
+            skip_version_check=self.skip_check_checkbox.isChecked(),
+            download_source=download_source
         )
+
+        set_download_source(download_source)
         
         self.save_button.setEnabled(False)
         self.revert_button.hide()
@@ -634,6 +649,7 @@ class SettingsPage(QWidget):
         self.java_default_radio.toggled.connect(self.on_setting_changed)
         self.java_path_input.textChanged.connect(self.on_setting_changed)
         self.lang_combo.currentIndexChanged.connect(self.on_setting_changed)
+        self.download_source_combo.currentIndexChanged.connect(self.on_setting_changed)
         self.release_checkbox.stateChanged.connect(self.on_setting_changed)
         self.snapshot_checkbox.stateChanged.connect(self.on_setting_changed)
         self.beta_checkbox.stateChanged.connect(self.on_setting_changed)
@@ -667,6 +683,10 @@ class SettingsPage(QWidget):
         except ValueError:
             self.lang_combo.setCurrentIndex(0)
 
+        download_source = settings.get("download_source", "default")
+        source_idx = self.download_source_combo.findData(download_source)
+        self.download_source_combo.setCurrentIndex(source_idx if source_idx != -1 else 0)
+
         current_filters = settings.get("filters", {})
         self.release_checkbox.setChecked(current_filters.get("release", True))
         self.snapshot_checkbox.setChecked(current_filters.get("snapshot", False))
@@ -689,5 +709,6 @@ class SettingsPage(QWidget):
         reply = QMessageBox.question(self, self.tr.get("reset_settings_title", "Reset Settings"), self.tr.get("reset_settings_confirm", "Are you sure you want to reset all settings to their default values? This cannot be undone."), QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if reply == QMessageBox.Yes:
             save_settings(_reset_to_default=True)
+            set_download_source("default")
             self.load_settings_to_ui()
             self.on_setting_changed()

@@ -30,7 +30,7 @@ import traceback
 import minecraft_launcher_lib
 import datetime
 from pypresence import Presence
-from pypresence.exceptions import InvalidID, PipeClosed
+from pypresence.exceptions import InvalidID, PipeClosed, ServerError
 from packaging.version import Version, InvalidVersion
 import minecraft_launcher_lib.microsoft_account as msa
 import uuid 
@@ -103,6 +103,12 @@ def format_jvm_args(args: list[str]) -> str:
 def find_java_executable(java_dir):
     if not java_dir:
         return None
+
+    if os.path.isfile(java_dir):
+        if sys.platform.startswith("win32") and str(java_dir).lower().endswith((".exe", ".bat", ".cmd")):
+            return str(java_dir)
+        elif not sys.platform.startswith("win32") and os.access(java_dir, os.X_OK):
+            return str(java_dir)
 
     win_candidates = [
         os.path.join(java_dir, "bin", "javaw.exe"),
@@ -201,13 +207,13 @@ class DevConsole(QWidget):
                 self.parent_launcher.minecraft_thread.killed_by_user = True
                 self.parent_launcher.minecraft_thread.process.kill()
                 self.parent_launcher.minecraft_thread.process.wait()
-                print(self.tr.get("minecraft_process_killed_log", "Minecraft process killed.")) 
+                print("[Launcher] Minecraft process killed by user.") 
                 self.set_kill_button_enabled(False)
                 if self.parent_launcher.isHidden():
                     self.parent_launcher.show()
                     self.parent_launcher.update_rpc_menu()
             except Exception as e:
-                print(self.tr.get("kill_minecraft_failed_log", "Failed to kill Minecraft process: {e}").format(e=e)) 
+                print(f"[Launcher] Failed to kill Minecraft process: {e}") 
 
     def closeEvent(self, event):
         save_settings(dev_console=False)
@@ -766,8 +772,15 @@ class MaZultLauncher(QWidget):
                     small_text="MaZult Launcher",
                     start=int(time.time())
                 )
-            except PipeClosed:
-                self.connect_rpc()
+            except (PipeClosed, ServerError):
+                try:
+                    self.rpc.close()
+                except Exception:
+                    pass
+                self.rpc = None
+            except Exception as e:
+                print(f"[Discord RPC] Update menu failed: {e}")
+                self.rpc = None
 
     def update_rpc_downloading(self, version_id):
         if self.rpc:
@@ -781,8 +794,15 @@ class MaZultLauncher(QWidget):
                     small_text="MaZult Launcher",
                     start=int(time.time())
                 )
-            except PipeClosed:
-                self.connect_rpc()
+            except (PipeClosed, ServerError):
+                try:
+                    self.rpc.close()
+                except Exception:
+                    pass
+                self.rpc = None
+            except Exception as e:
+                print(f"[Discord RPC] Update downloading status failed: {e}")
+                self.rpc = None
 
     def update_rpc_game(self, version_id):
         if self.rpc:
@@ -796,8 +816,15 @@ class MaZultLauncher(QWidget):
                     small_text="MaZult Launcher",
                     start=int(time.time())
                 )
-            except PipeClosed:
-                self.connect_rpc()
+            except (PipeClosed, ServerError):
+                try:
+                    self.rpc.close()
+                except Exception:
+                    pass
+                self.rpc = None
+            except Exception as e:
+                print(f"[Discord RPC] Update game status failed: {e}")
+                self.rpc = None
 
 
     def on_update_clicked(self):
@@ -1167,7 +1194,7 @@ class MaZultLauncher(QWidget):
         self.global_progress_widget.hide()
 
         if not success or (self.download_thread and self.download_thread._cancelled):
-            print(self.tr.get("download_cancelled_log", "Download process was cancelled."))
+            print("[Download] Download process was cancelled.")
             self.reset_after_cancel()
             return
 
@@ -1192,15 +1219,15 @@ class MaZultLauncher(QWidget):
     def on_play_clicked(self):
         if self.minecraft_thread and self.minecraft_thread.isRunning():
             try:
-                print(self.tr.get("warn_previous_thread_running", "[WARN] Previous Minecraft thread still running, attempting cleanup..."))
+                print("[WARN] Previous Minecraft thread still running, attempting cleanup...")
                 self.minecraft_thread.terminate()
                 self.minecraft_thread.wait(2000) 
                 self.minecraft_thread = None
             except Exception as e:
-                print(f"{self.tr.get('error_cleanup_old_thread', '[ERROR] Failed to cleanup old thread:')} {e}")
+                print(f"[ERROR] Failed to cleanup old thread: {e}")
 
         if self.is_downloading and self.download_thread and self.download_thread.isRunning():
-            print(self.tr.get("download_cancelled_by_user", "Download canceled by user."))
+            print("[Download] Download canceled by user.")
             self.download_thread.cancel()
             
             self.home_page.play_button.setEnabled(False)

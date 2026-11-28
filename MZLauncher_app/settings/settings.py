@@ -54,7 +54,8 @@ def save_accounts(accounts):
 
 def save_settings(username=None, version_id=None, ram_mb=None, mc_dir=None, filters=None, dev_console=None,
                   hide_on_launch=None, jvm_args=None, discord_rpc=None, language=None, java_mode=None,
-                  java_path=None, skip_version_check=None, instant_launch=None, instances=None, _reset_to_default=False):
+                  java_path=None, skip_version_check=None, instant_launch=None, instances=None,
+                  download_source=None, modloader_java_path=None, _reset_to_default=False, **kwargs):
     if _reset_to_default:
         data = {
             'filters': {
@@ -73,7 +74,9 @@ def save_settings(username=None, version_id=None, ram_mb=None, mc_dir=None, filt
             'java_path': '',
             'skip_version_check': False,
             'ram_mb': 2048,
-            'instant_launch': False
+            'instant_launch': False,
+            'download_source': 'default',
+            'modloader_java_path': ''
         }
     else:
         data = load_settings()
@@ -107,6 +110,11 @@ def save_settings(username=None, version_id=None, ram_mb=None, mc_dir=None, filt
         data['instant_launch'] = instant_launch
     if instances is not None:
         data['instances'] = instances
+    if download_source is not None:
+        data['download_source'] = download_source
+    if modloader_java_path is not None:
+        sep = '\\\\' if sys.platform.startswith('win32') else '/'
+        data['modloader_java_path'] = Path(modloader_java_path).as_posix().replace('/', sep) if modloader_java_path else ''
 
     os.makedirs(get_appdata_path(), exist_ok=True)
     with open(SETTINGS_FILE, 'w', encoding='utf8') as f:
@@ -117,7 +125,11 @@ def load_settings():
     if os.path.exists(SETTINGS_FILE):
         try:
             with open(SETTINGS_FILE, 'r', encoding='utf8') as f:
-                return json.load(f)
+                data = json.load(f)
+            if isinstance(data, dict):
+                data.setdefault('download_source', 'default')
+                data.setdefault('modloader_java_path', '')
+                return data
         except Exception:
             pass
     return {
@@ -136,7 +148,9 @@ def load_settings():
         'java_mode': 'default',
         'java_path': '',
         'skip_version_check': False,
-        'instant_launch': False
+        'instant_launch': False,
+        'download_source': 'default',
+        'modloader_java_path': ''
     }
 
 

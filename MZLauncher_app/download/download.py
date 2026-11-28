@@ -30,11 +30,14 @@ class DownloadThread(QThread):
 
     def run(self):
         try:
+            def _on_status(status_text):
+                self.status_signal.emit(status_text)
+
             minecraft_launcher_lib.install.install_minecraft_version(
                 self.version_id,
                 self.minecraft_directory,
                 callback={
-                    'setStatus': self.status_signal.emit,
+                    'setStatus': _on_status,
                     'setProgress': self.value_signal.emit,
                     'setMax': self.max_signal.emit,
                     'setFile': self._on_file,
@@ -43,9 +46,9 @@ class DownloadThread(QThread):
             self.finished_signal.emit(not self._cancelled)
         except Exception as e:
             if str(e) == 'Download cancelled':
-                print(self.tr.get('download_thread_cancelled_log', 'Download thread finished because it was cancelled.'))
+                print('[Download] Download thread finished because it was cancelled.')
             else:
-                print(f"{self.tr.get('download_error_log', 'Download error:')} {e}")
+                print(f"[Download] Download error: {e}")
             self.finished_signal.emit(False)
         finally:
             self.is_running = False

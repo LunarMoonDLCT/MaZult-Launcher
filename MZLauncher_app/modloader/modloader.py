@@ -40,9 +40,11 @@ class modloaderf(QThread):
             quilt_game_response.raise_for_status()
             data['quilt_game'] = quilt_game_response.json()
 
+            # hmmmm...
             neoforge_response = session.get('https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml', timeout=10)
             neoforge_response.raise_for_status()
             data['neoforge'] = neoforge_response.text
+            # ==============
 
             forge_response = session.get('https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml', timeout=10)
             forge_response.raise_for_status()
@@ -64,19 +66,24 @@ class ModLoaderInstallThread(QThread):
     error = Signal(str)
     java_not_found = Signal()
 
-    def __init__(self, loader, mc_ver, loader_ver, mc_dir, tr=None, parent=None):
+    def __init__(self, loader, mc_ver, loader_ver, mc_dir, tr=None, parent=None, java_exec=None):
         super().__init__(parent)
         self.loader = loader
         self.mc_ver = mc_ver
         self.loader_ver = loader_ver
         self.mc_dir = mc_dir
         self.lang = tr if tr else {}
+        self.java_exec = java_exec
 
     def run(self):
         try:
             mc_dir_path = Path(self.mc_dir)
             tmp_dir = get_tmp_dir()
-            java_path = 'javaw' if sys.platform.startswith('win32') else 'java'
+            if self.java_exec and os.path.exists(self.java_exec):
+                sep = '\\\\' if sys.platform.startswith('win32') else '/'
+                java_path = Path(self.java_exec).as_posix().replace('/', sep)
+            else:
+                java_path = 'javaw' if sys.platform.startswith('win32') else 'java'
 
             def run_java_installer(jar_path: Path, extra_args=None):
                 if extra_args is None:

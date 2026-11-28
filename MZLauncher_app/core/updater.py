@@ -11,7 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 from packaging.version import Version
 
-LAUNCHER_VERSION = "1.4.10.2026"
+LAUNCHER_VERSION = "1.29.11.2026"
 
 GITHUB_API_URL = "https://api.github.com/repos/LunarMoonDLCT/MaZult-Launcher/releases/latest"
 

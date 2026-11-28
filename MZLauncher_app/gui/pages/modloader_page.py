@@ -1,6 +1,7 @@
 import os
 import traceback
 import subprocess
+import shutil
 import sys
 from pathlib import Path
 
@@ -11,12 +12,20 @@ from PySide6.QtGui import QFont, QCursor, QPixmap, QPainter, QIcon, QColor
 from packaging.version import Version, InvalidVersion
 from PySide6.QtWidgets import ( QDialog, QButtonGroup,
     QWidget, QVBoxLayout, QLabel, QComboBox, QPushButton, QHBoxLayout, QFrame, QGraphicsOpacityEffect,
-    QProgressBar, QMessageBox, QGroupBox, QSpacerItem, QSizePolicy
+    QProgressBar, QMessageBox, QGroupBox, QSpacerItem, QSizePolicy, QFileDialog
 )
 
 from MZLauncher_app.modloader.modloader import modloaderf as ModLoaderFetchThread, ModLoaderInstallThread
-from MZLauncher_app.settings.settings import get_minecraft_directory
-from MZLauncher_app.core.utils import load_language, resource_path, get_appdata_path
+from MZLauncher_app.settings.settings import get_minecraft_directory, load_settings, save_settings
+from MZLauncher_app.core.utils import (
+    load_language, resource_path, get_appdata_path, find_java_executable, find_minecraft_java_runtime
+)
+
+def version_key(v_str: str) -> Version:
+    try:
+        return Version(v_str)
+    except InvalidVersion:
+        return Version("0.0.0")
 
 class ModLoaderItem(QFrame):
     clicked = Signal(str)
@@ -213,14 +222,53 @@ class ModLoaderPage(QWidget):
         page.back_requested.connect(lambda: self.launcher.main_window.set_current_page(self.launcher.page_modloader_index))
         return page
 
-    def install_loader(self, loader, mc_ver, loader_ver):
+    def resolve_java_executable(self) -> str | None:
+        settings = load_settings()
+        if settings.get("modloader_java_path"):
+            ml_exec = find_java_executable(settings.get("modloader_java_path"))
+            if ml_exec:
+                return ml_exec
+
+        if settings.get("java_mode") == "custom" and settings.get("java_path"):
+            custom_exec = find_java_executable(settings.get("java_path"))
+            if custom_exec:
+                return custom_exec
+
+        for cand in (["javaw", "java"] if sys.platform.startswith("win32") else ["java"]):
+            found = shutil.which(cand)
+            if found:
+                return found
+
+        mc_java = find_minecraft_java_runtime(get_minecraft_directory())
+        if mc_java:
+            return mc_java
+
+        try:
+            creationflags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win32") else 0
+            res = subprocess.run(["java", "-version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=creationflags)
+            if res.returncode == 0:
+                return "java"
+        except Exception:
+            pass
+        return None
+
+    def check_java_installed(self) -> bool:
+        return self.resolve_java_executable() is not None
+
+    def install_loader(self, loader, mc_ver, loader_ver, custom_java=None):
+        self.current_install_params = (loader, mc_ver, loader_ver)
+        java_exec = custom_java or self.resolve_java_executable()
+        if loader != 'fabric' and not java_exec:
+            self.on_java_not_found()
+            return
+
         install_page = self.launcher.modloader_install_page
         if install_page:
             self.launcher.set_global_installing_state(True, self.tr.get("installing", "Installing..."))
 
         mc_dir = get_minecraft_directory()
 
-        self.install_thread = ModLoaderInstallThread(loader, mc_ver, loader_ver, mc_dir, self.tr)
+        self.install_thread = ModLoaderInstallThread(loader, mc_ver, loader_ver, mc_dir, self.tr, java_exec=java_exec)
         if install_page:
             self.install_thread.status.connect(self.launcher.set_progress_status)
             self.install_thread.progress.connect(self.launcher.set_progress_value)
@@ -238,8 +286,9 @@ class ModLoaderPage(QWidget):
         self.launcher.go_home()
 
     def on_java_not_found(self):
-        self.install_thread.quit()
-        self.install_thread.wait()
+        if hasattr(self, 'install_thread') and self.install_thread and self.install_thread.isRunning():
+            self.install_thread.quit()
+            self.install_thread.wait()
         self.launcher.set_global_installing_state(False)
 
         msg_box = QMessageBox(self)
@@ -247,10 +296,58 @@ class ModLoaderPage(QWidget):
         msg_box.setWindowTitle(self.tr.get('modloader_java_not_found_title', 'Java Not Found'))
         
         text = self.tr.get('modloader_java_not_found_text', 'Java could not be found...')
+        link_jdk25_text = self.tr.get('modloader_java25_download_link_text', 'Download Java 25 (OpenJDK 25)')
         link_text = self.tr.get('modloader_java_download_link_text', 'Download Java from Oracle.com')
-        msg_box.setText(f'{text}<br><a href="https://www.oracle.com/java/technologies/downloads/">{link_text}</a>')
+        link_unrestricted_text = self.tr.get('modloader_java_unrestricted_link_text', 'Download Java from Adoptium')
+        msg_box.setText(
+            f'{text}<br><br>'
+            f'• <a href="https://www.oracle.com/java/technologies/downloads/">{link_text}</a><br>'
+            f'• <a href="https://adoptium.net/temurin/releases/">{link_unrestricted_text}</a>'
+        )
         msg_box.setTextFormat(Qt.RichText)
+        msg_box.setTextInteractionFlags(Qt.TextBrowserInteraction)
+
+        select_java_btn = msg_box.addButton(
+            self.tr.get('modloader_already_installed_java', 'Đã cài Java? Chọn đường dẫn...'),
+            QMessageBox.ActionRole
+        )
+        msg_box.addButton(self.tr.get('cancel', 'Hủy'), QMessageBox.RejectRole)
+
         msg_box.exec()
+
+        if msg_box.clickedButton() == select_java_btn:
+            self.select_custom_java_and_install()
+
+    def select_custom_java_and_install(self):
+        filter_str = "Java Executable (java.exe javaw.exe java);;All Files (*.*)" if sys.platform.startswith("win32") else "Java Executable (java);;All Files (*)"
+        selected_file, _ = QFileDialog.getOpenFileName(
+            self,
+            self.tr.get("select_java_folder_title", "Chọn đường dẫn Java"),
+            "",
+            filter_str
+        )
+        if not selected_file:
+            return
+
+        java_exec = find_java_executable(selected_file)
+        if not java_exec and os.path.exists(selected_file):
+            if sys.platform.startswith("win32") or os.access(selected_file, os.X_OK):
+                java_exec = selected_file
+
+        if not java_exec:
+            QMessageBox.critical(
+                self,
+                self.tr.get("java_error_title", "Lỗi Java"),
+                self.tr.get("no_valid_java_in_folder_error", "Không tìm thấy tệp thực thi Java hợp lệ.")
+            )
+            return
+
+        sep = '\\\\' if sys.platform.startswith('win32') else '/'
+        formatted_java_path = Path(java_exec).as_posix().replace('/', sep)
+        save_settings(modloader_java_path=formatted_java_path)
+        if hasattr(self, "current_install_params") and self.current_install_params:
+            loader, mc_ver, loader_ver = self.current_install_params
+            self.install_loader(loader, mc_ver, loader_ver, custom_java=formatted_java_path)
 
     def on_install_error(self, msg):
         self.install_thread.quit()
@@ -343,6 +440,22 @@ class InstallPage(QWidget):
         elif self.loader_name != 'quilt':
             self.set_ui_loaded(False, error=True)
 
+    @staticmethod
+    def neoforge_to_mc_version(nf_ver: str) -> str | None:
+        parts = nf_ver.split('.')
+        if len(parts) >= 2:
+            try:
+                major = int(parts[0])
+                minor_str = parts[1].split('-')[0]
+                minor = int(minor_str)
+                if major == 47 and minor == 1:
+                    return "1.20.1"
+                if major >= 20:
+                    return f"1.{major}" if minor == 0 else f"1.{major}.{minor}"
+            except (ValueError, IndexError):
+                return None
+        return None
+
     def on_install_clicked(self):
         mc_ver = ''
         if self.loader_name != 'quilt':
@@ -381,12 +494,6 @@ class InstallPage(QWidget):
 
         mc_versions = []
         try:
-            def version_key(v_str):
-                try:
-                    return Version(v_str)
-                except InvalidVersion:
-                    return Version("0.0.0")
-
             if self.loader_name == 'fabric':
                 mc_versions = sorted([v['version'] for v in self.fetched_data['fabric']['game'] if v['stable']], key=version_key, reverse=True)
             elif self.loader_name == 'legacy-fabric':
@@ -401,7 +508,13 @@ class InstallPage(QWidget):
                 root = ET.fromstring(self.fetched_data[self.loader_name])
                 versions_element = root.find('versioning/versions')
                 if versions_element is not None:
-                    mc_versions = [v.text for v in versions_element.findall('version') if v.text]
+                    all_versions = [v.text for v in versions_element.findall('version') if v.text]
+                    mc_set = set()
+                    for v in all_versions:
+                        mc_v = self.neoforge_to_mc_version(v)
+                        if mc_v:
+                            mc_set.add(mc_v)
+                    mc_versions = sorted(list(mc_set), key=version_key, reverse=True)
 
             if self.loader_name == 'quilt':
                 self.load_loader_versions()
@@ -429,17 +542,20 @@ class InstallPage(QWidget):
         versions = []
         try:
             if self.loader_name == 'fabric':
-                versions = [v['version'] for v in self.fetched_data['fabric']['loader']]
+                versions = sorted([v['version'] for v in self.fetched_data['fabric']['loader']], key=version_key, reverse=True)
             elif self.loader_name == 'legacy-fabric':
-                versions = [v['version'] for v in self.fetched_data['legacy-fabric']['loader']]
+                versions = sorted([v['version'] for v in self.fetched_data['legacy-fabric']['loader']], key=version_key, reverse=True)
             elif self.loader_name == 'quilt':
-                versions = [v['version'] for v in self.fetched_data['quilt']]
+                versions = sorted([v['version'] for v in self.fetched_data['quilt']], key=version_key, reverse=True)
             elif self.loader_name == 'forge':
                 root = ET.fromstring(self.fetched_data[self.loader_name])
                 versions = [v.text for v in root.findall('versioning/versions/version') if v.text and v.text.startswith(mc_ver + '-')]
+                versions.sort(key=lambda x: version_key(x.split('-', 1)[1] if '-' in x else x), reverse=True)
             elif self.loader_name == 'neoforge':
                 root = ET.fromstring(self.fetched_data[self.loader_name])
-                versions = [v.text for v in root.findall('versioning/versions/version') if v.text and v.text.startswith(mc_ver)]
+                all_versions = [v.text for v in root.findall('versioning/versions/version') if v.text]
+                versions = [v for v in all_versions if self.neoforge_to_mc_version(v) == mc_ver]
+                versions.sort(key=version_key, reverse=True)
 
             if not versions:
                 self.loader_version_combo.addItem(self.tr.get('modloader_no_versions_available', 'No loader available'))
