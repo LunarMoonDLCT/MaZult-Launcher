@@ -466,10 +466,10 @@ class SettingsPage(QWidget):
         add_separator()
 
         download_source_layout = QHBoxLayout()
-        download_source_label = QLabel(self.tr.get("download_source", "Download API / Source:"))
+        download_source_label = QLabel(self.tr.get("download_source", "Download source:"))
         self.download_source_combo = QComboBox()
-        self.download_source_combo.addItem(self.tr.get("download_source_default", "Default (Mojang)"), "default")
-        self.download_source_combo.addItem(self.tr.get("download_source_bmclapi", "BMCLAPI (Mirror)"), "bmclapi")
+        self.download_source_combo.addItem(self.tr.get("download_source_default", "Default"), "default")
+        self.download_source_combo.addItem(self.tr.get("download_source_bmclapi", "BMCLAPI"), "bmclapi")
         download_source_layout.addWidget(download_source_label)
         download_source_layout.addWidget(self.download_source_combo)
         layout.addLayout(download_source_layout)
