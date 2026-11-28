@@ -4,12 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "VERSION BUILD"
+        description: "BUILD VERSION"
         required: true
         type: string
-  push:
-    branches:
-      - main
 
 jobs:
   build-windows:
