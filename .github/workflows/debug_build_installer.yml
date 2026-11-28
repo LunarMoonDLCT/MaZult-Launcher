@@ -2,6 +2,11 @@ name: Debug build + installer
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "VERSION BUILD"
+        required: true
+        type: string
   push:
     branches:
       - main
@@ -23,11 +28,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Read VERSION file
+      - name: Get version from input
         id: get_version
         shell: bash
         run: |
-          VERSION=$(cat VERSION | xargs)
+          VERSION=$(echo "${{ inputs.version }}" | xargs)
           echo "version=$VERSION" >> $GITHUB_OUTPUT
 
       - name: Install dependencies
@@ -67,10 +72,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Read VERSION file
+      - name: Get version from input
         id: get_version
         run: |
-          VERSION=$(cat VERSION | xargs)
+          VERSION=$(echo "${{ inputs.version }}" | xargs)
           echo "version=$VERSION" >> $GITHUB_OUTPUT
 
       - name: Install dependencies
