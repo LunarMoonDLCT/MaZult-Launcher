@@ -105,7 +105,12 @@ class ModLoaderInstallThread(QThread):
             if self.loader == 'fabric':
                 self.status.emit(self.lang.get('installing_fabric', 'Installing Fabric...'))
                 self.progress.emit(50)
-                minecraft_launcher_lib.fabric.install_fabric(self.mc_ver, self.mc_dir, self.loader_ver)
+                minecraft_launcher_lib.fabric.install_fabric(
+                    self.mc_ver,
+                    str(mc_dir_path),
+                    loader_version=self.loader_ver,
+                    java=java_path
+                )
             elif self.loader == 'legacy-fabric':
                 self.status.emit(self.lang.get('installing_legacy_fabric', 'Installing Legacy Fabric...'))
                 self.progress.emit(50)
@@ -185,5 +190,7 @@ class ModLoaderInstallThread(QThread):
             self.error.emit(error_output)
         except InterruptedError:
             pass
+        except FileNotFoundError:
+            self.java_not_found.emit()
         except Exception as e:
             self.error.emit(str(e))

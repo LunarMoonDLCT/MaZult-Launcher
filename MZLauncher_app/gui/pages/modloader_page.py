@@ -258,7 +258,7 @@ class ModLoaderPage(QWidget):
     def install_loader(self, loader, mc_ver, loader_ver, custom_java=None):
         self.current_install_params = (loader, mc_ver, loader_ver)
         java_exec = custom_java or self.resolve_java_executable()
-        if loader != 'fabric' and not java_exec:
+        if not java_exec:
             self.on_java_not_found()
             return
 
