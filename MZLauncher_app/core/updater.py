@@ -9,7 +9,10 @@ import requests
 import ctypes
 from pathlib import Path
 from PySide6.QtCore import QThread, Signal
-from packaging.version import Version
+
+def normalize_version(v_str: str) -> str:
+    """Loại bỏ ký tự 'v' và khoảng trắng thừa để so sánh chuỗi phiên bản."""
+    return str(v_str).strip().lstrip("v")
 
 LAUNCHER_VERSION = "1.4.12.2026"
 
@@ -108,8 +111,11 @@ class UpdateCheckThread(QThread):
             latest_ver, zip_url = get_latest_updater_info()
             print(f"[UPDATER] Current: {self.current_version} | Latest: {latest_ver}")
 
-            if Version(self.current_version) < Version(latest_ver):
-                print("[UPDATER] New version available.")
+            clean_current = normalize_version(self.current_version)
+            clean_latest = normalize_version(latest_ver)
+
+            if clean_current != clean_latest:
+                print("[UPDATER] Starting update...")
                 self.update_available.emit(latest_ver, zip_url)
             else:
                 print("[UPDATER] Launcher is up to date.")
